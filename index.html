@@ -1,0 +1,370 @@
+<!--
+  Shrimp Pond Manual Log Web App
+
+  This single-page app uses React (via CDN) to collect and manage pond measurements manually.
+  All data is stored in the browser's localStorage, so it works offline. You can add new
+  readings, filter by pond, edit existing logs, delete entries, and export/import data
+  in JSON or CSV format. The entire app lives in this single HTML file so it can be
+  deployed easily on GitHub Pages or any static host without a build step.
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shrimp Pond Manual Log</title>
+  <!-- React and Babel via UNPKG; these external scripts will be loaded at runtime -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script crossorigin src="https://unpkg.com/babel-standalone@6/babel.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 20px;
+      background-color: #f5f5f5;
+    }
+    h1 {
+      text-align: center;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #fff;
+      padding: 20px;
+      border-radius: 8px;
+      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    }
+    form {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    form input, form select, form textarea {
+      padding: 8px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      font-size: 0.9rem;
+    }
+    form button {
+      grid-column: 1 / -1;
+      padding: 10px;
+      background: #007bff;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    form button:hover {
+      background: #0056b3;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      padding: 8px;
+      border: 1px solid #ddd;
+      text-align: left;
+    }
+    th {
+      background-color: #f1f1f1;
+    }
+    .actions button {
+      margin-right: 5px;
+      padding: 4px 8px;
+      font-size: 0.8rem;
+    }
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    .toolbar button {
+      padding: 8px 12px;
+      background: #28a745;
+      color: #fff;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    .toolbar button.export {
+      background: #17a2b8;
+    }
+    .toolbar button.import {
+      background: #6c757d;
+    }
+    .toolbar button:hover {
+      opacity: 0.9;
+    }
+    .filter {
+      margin-bottom: 15px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Shrimp Pond Manual Log</h1>
+  <div class="container">
+    <div id="root"></div>
+  </div>
+  <!-- The app code is written in JSX; Babel will transpile it in the browser -->
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    function App() {
+      // Load logs from localStorage or start with empty array
+      const [logs, setLogs] = useState(() => {
+        try {
+          const stored = localStorage.getItem('shrimpLogs');
+          return stored ? JSON.parse(stored) : [];
+        } catch (e) {
+          return [];
+        }
+      });
+      // Form fields for new log
+      const [form, setForm] = useState({
+        date: '',
+        pond: '',
+        temperature: '',
+        ph: '',
+        do: '',
+        notes: ''
+      });
+      // Track which log is currently being edited
+      const [editingId, setEditingId] = useState(null);
+      const [editData, setEditData] = useState({});
+      const [filterPond, setFilterPond] = useState('');
+
+      // Persist logs whenever they change
+      useEffect(() => {
+        localStorage.setItem('shrimpLogs', JSON.stringify(logs));
+      }, [logs]);
+
+      // Handle input changes for new log
+      const handleChange = (e) => {
+        const { name, value } = e.target;
+        setForm((prev) => ({ ...prev, [name]: value }));
+      };
+
+      // Add new log entry
+      const handleSubmit = (e) => {
+        e.preventDefault();
+        // Ensure required fields
+        if (!form.date || !form.pond) return;
+        const newLog = { ...form, id: Date.now() };
+        setLogs((prev) => [...prev, newLog]);
+        setForm({ date: '', pond: '', temperature: '', ph: '', do: '', notes: '' });
+      };
+
+      // Delete a log entry
+      const handleDelete = (id) => {
+        if (confirm('Are you sure you want to delete this entry?')) {
+          setLogs((prev) => prev.filter((log) => log.id !== id));
+        }
+      };
+
+      // Start editing a log
+      const startEdit = (log) => {
+        setEditingId(log.id);
+        setEditData({ ...log });
+      };
+
+      // Handle changes to the edit form
+      const handleEditChange = (e) => {
+        const { name, value } = e.target;
+        setEditData((prev) => ({ ...prev, [name]: value }));
+      };
+
+      // Save edits
+      const saveEdit = (id) => {
+        setLogs((prev) => prev.map((log) => (log.id === id ? { ...editData, id } : log)));
+        setEditingId(null);
+      };
+
+      const cancelEdit = () => {
+        setEditingId(null);
+      };
+
+      // Export logs as JSON
+      const exportJSON = () => {
+        const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(logs));
+        const a = document.createElement('a');
+        a.setAttribute('href', dataStr);
+        a.setAttribute('download', 'shrimp_logs.json');
+        a.click();
+      };
+
+      // Convert logs to CSV format and export
+      const exportCSV = () => {
+        const header = ['date','pond','temperature','ph','do','notes'];
+        let csv = header.join(',') + '\n';
+        logs.forEach((log) => {
+          const row = header.map((key) => {
+            const val = log[key] || '';
+            // Escape double quotes
+            return '"' + String(val).replace(/"/g, '""') + '"';
+          });
+          csv += row.join(',') + '\n';
+        });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'shrimp_logs.csv';
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+
+      // Import logs from a selected file (JSON or CSV)
+      const importFile = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (event) => {
+          const text = event.target.result;
+          if (file.name.toLowerCase().endsWith('.json')) {
+            try {
+              const json = JSON.parse(text);
+              if (Array.isArray(json)) {
+                // Assign new IDs to imported logs to avoid collisions
+                const imported = json.map((item) => ({ ...item, id: Date.now() + Math.random() }));
+                setLogs((prev) => [...prev, ...imported]);
+              }
+            } catch (err) {
+              alert('Invalid JSON file');
+            }
+          } else if (file.name.toLowerCase().endsWith('.csv')) {
+            const lines = text.trim().split(/\r?\n/);
+            const [headerLine, ...rows] = lines;
+            const headers = headerLine.split(',').map((h) => h.replace(/"/g, '').trim());
+            const imported = rows.map((row) => {
+              const values = [];
+              // Split CSV row respecting quoted values
+              let current = '';
+              let inQuotes = false;
+              for (let char of row) {
+                if (char === '"') {
+                  inQuotes = !inQuotes;
+                } else if (char === ',' && !inQuotes) {
+                  values.push(current);
+                  current = '';
+                } else {
+                  current += char;
+                }
+              }
+              values.push(current);
+              const obj = {};
+              headers.forEach((h, i) => {
+                obj[h] = values[i] ? values[i].replace(/"/g, '') : '';
+              });
+              obj.id = Date.now() + Math.random();
+              return obj;
+            });
+            setLogs((prev) => [...prev, ...imported]);
+          }
+        };
+        reader.readAsText(file);
+        // Reset input so the same file can be imported again if needed
+        e.target.value = '';
+      };
+
+      // Derive pond list for filter drop-down
+      const pondList = Array.from(new Set(logs.map((l) => l.pond))).filter(Boolean);
+      const filteredLogs = filterPond ? logs.filter((l) => l.pond === filterPond) : logs;
+
+      return (
+        <div>
+          {/* Toolbar for export/import */}
+          <div className="toolbar">
+            <button className="export" onClick={exportJSON}>Export JSON</button>
+            <button className="export" onClick={exportCSV}>Export CSV</button>
+            <label className="import" style={{ display: 'inline-block', position: 'relative' }}>
+              <span style={{ color: 'white', cursor: 'pointer' }}>Import...</span>
+              <input type="file" accept=".json,.csv" onChange={importFile} style={{ position: 'absolute', left: 0, top: 0, opacity: 0, width: '100%', height: '100%', cursor: 'pointer' }} />
+            </label>
+          </div>
+
+          {/* Filter by pond */}
+          <div className="filter">
+            <label>Filter by pond: </label>
+            <select value={filterPond} onChange={(e) => setFilterPond(e.target.value)}>
+              <option value="">All</option>
+              {pondList.map((pond) => (
+                <option key={pond} value={pond}>{pond}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Form for adding new log entries */}
+          <form onSubmit={handleSubmit}>
+            <input type="date" name="date" value={form.date} onChange={handleChange} required />
+            <input type="text" name="pond" value={form.pond} onChange={handleChange} placeholder="Pond ID/Name" required />
+            <input type="number" step="any" name="temperature" value={form.temperature} onChange={handleChange} placeholder="Temp (°C)" />
+            <input type="number" step="any" name="ph" value={form.ph} onChange={handleChange} placeholder="pH" />
+            <input type="number" step="any" name="do" value={form.do} onChange={handleChange} placeholder="DO (mg/L)" />
+            <textarea name="notes" value={form.notes} onChange={handleChange} placeholder="Notes" rows="2"></textarea>
+            <button type="submit">Add Log</button>
+          </form>
+
+          {/* Table of logs */}
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Pond</th>
+                <th>Temp (°C)</th>
+                <th>pH</th>
+                <th>DO (mg/L)</th>
+                <th>Notes</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredLogs.map((log) => (
+                editingId === log.id ? (
+                  <tr key={log.id}>
+                    <td><input type="date" name="date" value={editData.date} onChange={handleEditChange} /></td>
+                    <td><input type="text" name="pond" value={editData.pond} onChange={handleEditChange} /></td>
+                    <td><input type="number" step="any" name="temperature" value={editData.temperature} onChange={handleEditChange} /></td>
+                    <td><input type="number" step="any" name="ph" value={editData.ph} onChange={handleEditChange} /></td>
+                    <td><input type="number" step="any" name="do" value={editData.do} onChange={handleEditChange} /></td>
+                    <td><input type="text" name="notes" value={editData.notes} onChange={handleEditChange} /></td>
+                    <td className="actions">
+                      <button onClick={() => saveEdit(log.id)} style={{ backgroundColor: '#28a745', color: '#fff' }}>Save</button>
+                      <button onClick={cancelEdit} style={{ backgroundColor: '#6c757d', color: '#fff' }}>Cancel</button>
+                    </td>
+                  </tr>
+                ) : (
+                  <tr key={log.id}>
+                    <td>{log.date}</td>
+                    <td>{log.pond}</td>
+                    <td>{log.temperature}</td>
+                    <td>{log.ph}</td>
+                    <td>{log.do}</td>
+                    <td>{log.notes}</td>
+                    <td className="actions">
+                      <button onClick={() => startEdit(log)} style={{ backgroundColor: '#ffc107', color: '#212529' }}>Edit</button>
+                      <button onClick={() => handleDelete(log.id)} style={{ backgroundColor: '#dc3545', color: '#fff' }}>Delete</button>
+                    </td>
+                  </tr>
+                )
+              ))}
+              {filteredLogs.length === 0 && (
+                <tr>
+                  <td colSpan="7" style={{ textAlign: 'center', padding: '10px' }}>
+                    No logs found.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
